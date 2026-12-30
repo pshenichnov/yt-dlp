@@ -1,4 +1,9 @@
+x-postgres-credentials: &postgres-credentials
+  POSTGRES_USER: ${POSTGRES_USER:-youtube}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
 x-dotnet-environment: &dotnet-environment
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
   RabbitMq__Host: rabbitmq
   RabbitMq__VirtualHost: /
   RabbitMq__Username: ${RABBITMQ_USERNAME:-youtube}
@@ -8,6 +13,8 @@ x-dotnet-environment: &dotnet-environment
 x-service-dependencies: &service-dependencies
   postgres:
     condition: service_healthy
+  postgres-init:
+    condition: service_completed_successfully
   rabbitmq:
     condition: service_healthy
   minio:
@@ -17,22 +24,35 @@ x-service-dependencies: &service-dependencies
 
 services:
   postgres:
-    image: postgres:18.4
+    image: &postgres-image postgres:18.4
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-youtube}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-youtube_dev}
+      <<: *postgres-credentials
       POSTGRES_DB: postgres
     volumes:
       - postgres-data:/var/lib/postgresql
+      - postgres-socket:/var/run/postgresql
       - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/10-databases.sql:ro
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-youtube} -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d postgres"]
       interval: 5s
       timeout: 3s
       retries: 20
     restart: unless-stopped
+
+  postgres-init:
+    image: *postgres-image
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: postgres
+    network_mode: none
+    entrypoint: ["/bin/bash", "/usr/local/bin/sync-postgres-password.sh"]
+    environment: *postgres-credentials
+    volumes:
+      - postgres-socket:/var/run/postgresql:ro
+      - ./infra/postgres/sync-postgres-password.sh:/usr/local/bin/sync-postgres-password.sh:ro
 
   rabbitmq:
     image: rabbitmq:4.3.4-management
@@ -97,7 +117,7 @@ services:
     environment:
       <<: *dotnet-environment
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__ApiDatabase: Host=postgres;Port=5432;Database=youtube_api;Username=${POSTGRES_USER:-youtube};Password=${POSTGRES_PASSWORD:-youtube_dev}
+      ConnectionStrings__ApiDatabase: Host=postgres;Port=5432;Database=youtube_api;Username=${POSTGRES_USER:-youtube}
       Platform__ApiKey: ${API_KEY:-replace-this-development-key}
       Platform__Blob__Endpoint: http://minio:9000
       Platform__Blob__AccessKey: ${S3_ACCESS_KEY:-youtube}
@@ -121,7 +141,7 @@ services:
       dockerfile: src/Orchestrator/YouTubeProcessing.Orchestrator/Dockerfile
     environment:
       <<: *dotnet-environment
-      ConnectionStrings__OrchestratorDatabase: Host=postgres;Port=5432;Database=youtube_orchestrator;Username=${POSTGRES_USER:-youtube};Password=${POSTGRES_PASSWORD:-youtube_dev}
+      ConnectionStrings__OrchestratorDatabase: Host=postgres;Port=5432;Database=youtube_orchestrator;Username=${POSTGRES_USER:-youtube}
       Workflow__AnalysisEnabled: "${ANALYSIS_ENABLED:-false}"
     depends_on: *service-dependencies
     restart: unless-stopped
@@ -132,7 +152,8 @@ services:
       dockerfile: src/Extractor/Dockerfile
     environment:
       RABBITMQ_URL: amqp://${RABBITMQ_USERNAME:-youtube}:${RABBITMQ_PASSWORD:-youtube_dev}@rabbitmq:5672/
-      POSTGRES_DSN: postgresql://${POSTGRES_USER:-youtube}:${POSTGRES_PASSWORD:-youtube_dev}@postgres:5432/youtube_extractor
+      POSTGRES_DSN: postgresql://${POSTGRES_USER:-youtube}@postgres:5432/youtube_extractor
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-youtube}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-youtube_dev_secret}
@@ -153,7 +174,7 @@ services:
       dockerfile: src/Analyzer/YouTubeProcessing.Analyzer/Dockerfile
     environment:
       <<: *dotnet-environment
-      ConnectionStrings__AnalyzerDatabase: Host=postgres;Port=5432;Database=youtube_analyzer;Username=${POSTGRES_USER:-youtube};Password=${POSTGRES_PASSWORD:-youtube_dev}
+      ConnectionStrings__AnalyzerDatabase: Host=postgres;Port=5432;Database=youtube_analyzer;Username=${POSTGRES_USER:-youtube}
       Analyzer__Provider: ${ANALYZER_PROVIDER:-deterministic}
       Analyzer__Model: ${ANALYZER_MODEL:-gpt-5.6-sol}
       Analyzer__Blob__Endpoint: http://minio:9000
@@ -167,6 +188,7 @@ services:
 
 volumes:
   postgres-data:
+  postgres-socket:
   rabbitmq-data:
   minio-data:
   codex-data:

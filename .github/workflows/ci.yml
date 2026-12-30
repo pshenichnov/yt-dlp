@@ -41,4 +41,7 @@ jobs:
           python -m pytest src/Extractor/tests -q
 
       - name: Validate Compose
-        run: docker compose config --quiet
+        run: docker compose --env-file .env.example config --quiet
+
+      - name: Verify PostgreSQL password changes preserve the data volume
+        run: bash tests/compose/postgres-password.sh

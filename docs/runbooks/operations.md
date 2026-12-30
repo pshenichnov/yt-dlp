@@ -21,6 +21,21 @@ queues; the Extractor and API each require their command/projection consumer.
 The Analyzer reports `disabled` without affecting overall status unless
 `ANALYSIS_ENABLED=true`.
 
+## Change the Compose PostgreSQL password
+
+Set `POSTGRES_PASSWORD` in the stack's `.env` and run `docker compose up -d --wait`
+with the same project name and Compose files. `postgres-init` applies that
+password to the existing PostgreSQL role before the app services start. This
+also repairs a volume initialized with the development password. The existing
+databases stay in the project's `postgres-data` volume.
+
+Compose requires an explicit `POSTGRES_PASSWORD` and reads single-quoted `.env`
+values literally. Use single quotes if the password contains a literal `$`.
+
+If startup stops at `postgres-init`, inspect `docker compose logs postgres-init`.
+The init service uses the bundled PostgreSQL instance's local Unix socket and
+expects the existing `POSTGRES_USER` role.
+
 ## Trace a job
 
 Start with the job ID returned by the API:
