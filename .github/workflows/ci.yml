@@ -28,6 +28,9 @@ jobs:
       - name: Test .NET
         run: dotnet test YouTubeProcessing.slnx --no-build --configuration Release
 
+      - name: Test video submission script
+        run: node --test tests/browser/video-submission.test.cjs
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

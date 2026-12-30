@@ -134,19 +134,7 @@ form.addEventListener("submit", async (event) => {
   updateStatus("queued", 0);
 
   try {
-    const created = await fetchJson("/api/v1/video-analyses", apiKey, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID()
-      },
-      body: JSON.stringify({
-        video,
-        preferredLanguage: "en",
-        scenarios: ["summary"]
-      })
-    });
-
+    const created = await submitVideoAnalysis(video, apiKey);
     await pollJob(created, apiKey);
     await loadChannels({ preserveErrors: true, openRequestedChannel: false });
   } catch (error) {
@@ -537,18 +525,7 @@ async function processCatalogVideo(item, card, button, status, apiKey) {
   status.textContent = "Queued…";
   libraryError.hidden = true;
   try {
-    const created = await fetchJson("/api/v1/video-analyses", apiKey, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID()
-      },
-      body: JSON.stringify({
-        video: item.video.videoId,
-        preferredLanguage: "en",
-        scenarios: ["summary"]
-      })
-    });
+    const created = await submitVideoAnalysis(item.video.videoId, apiKey);
     const result = await pollCatalogJob(created, apiKey, (job) => {
       status.textContent = `${stageLabels[job.stage] ?? "Processing…"} ${job.progress ?? 0}%`;
     });
@@ -725,6 +702,25 @@ async function loadThumbnail(artifactUrl, apiKey, title) {
   } catch {
     thumbnailPlaceholder.textContent = "Thumbnail unavailable";
   }
+}
+
+function submitVideoAnalysis(video, apiKey) {
+  // getRandomValues is available on local HTTP pages as well as HTTPS.
+  const randomBytes = crypto.getRandomValues(new Uint8Array(16));
+  const idempotencyKey = Array.from(randomBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+  return fetchJson("/api/v1/video-analyses", apiKey, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey
+    },
+    body: JSON.stringify({
+      video,
+      preferredLanguage: "en",
+      scenarios: ["summary"]
+    })
+  });
 }
 
 async function fetchJson(url, apiKey, options = {}) {
